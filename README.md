@@ -55,6 +55,7 @@ App Passwords can be created from the Listener Portal.
 - Multiple audio quality variants
 - Subsonic compatibility
 - Navidrome compatibility
+- Video Playback
 
 ## Versioning
 

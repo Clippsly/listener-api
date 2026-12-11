@@ -90,8 +90,8 @@ info:
     
   version: "1.0.0"
   contact:
-    name: "Clippsly Support"
-    url: "https://support.clippsly.com"
+    name: "Clippsly"
+    url: "https://clippsly.com"
   termsOfService: "https://clippsly.app/terms"
 
 servers:
@@ -105,6 +105,8 @@ tags:
     description: "Browse your private music locker"
   - name: "Tracks"
     description: "Individual track operations"
+  - name: "Videos"
+    description: "Video companions attached to audio tracks"
   - name: "Albums"
     description: "Album operations"
   - name: "Playlists"
@@ -354,6 +356,65 @@ components:
           type: "boolean"
         default:
           type: "boolean"
+
+    VideoStatus:
+      type: "object"
+      properties:
+        code:
+          type: "integer"
+          nullable: true
+        label:
+          type: "string"
+        playable:
+          type: "boolean"
+        failed:
+          type: "boolean"
+
+    Video:
+      type: "object"
+      required: ["track_id", "title", "status"]
+      properties:
+        track_id:
+          type: "integer"
+          description: "ID of the existing parent audio track; this is also the video ID."
+        title:
+          type: "string"
+        artist:
+          type: "string"
+        thumbnail_url:
+          type: "string"
+          format: "uri"
+          nullable: true
+          description: "Short-lived signed URL for the private video thumbnail."
+        status:
+          $ref: "#/components/schemas/VideoStatus"
+        status_reason:
+          type: "string"
+          nullable: true
+        storage_bytes:
+          type: "integer"
+          format: "int64"
+        source_bytes:
+          type: "integer"
+          format: "int64"
+        encode_progress:
+          type: "integer"
+          nullable: true
+
+    VideoStream:
+      type: "object"
+      properties:
+        track_id:
+          type: "integer"
+        embed_url:
+          type: "string"
+          format: "uri"
+          description: "Short-lived signed Bunny Stream player URL."
+        expires_in:
+          type: "integer"
+          description: "URL lifetime in seconds."
+        player:
+          type: "string"
 
     SearchResult:
       type: "object"
@@ -944,6 +1005,206 @@ paths:
                     type: "array"
                     items:
                       $ref: "#/components/schemas/AudioVariant"
+
+  # ── Video companions ─────────────────────────────────────────────────────────
+  /v1/videos:
+    get:
+      tags: ["Videos"]
+      summary: "List videos attached to your audio tracks"
+      operationId: "listTrackVideos"
+      description: "Only companion videos on owned audio tracks are returned. Standalone videos are not supported."
+      parameters:
+        - name: "page"
+          in: "query"
+          schema:
+            type: "integer"
+            minimum: 1
+            default: 1
+        - name: "limit"
+          in: "query"
+          schema:
+            type: "integer"
+            minimum: 1
+            maximum: 50
+            default: 25
+      responses:
+        "200":
+          description: "Attached video companions"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  success:
+                    type: "boolean"
+                  videos:
+                    type: "array"
+                    items:
+                      $ref: "#/components/schemas/Video"
+                  page:
+                    type: "integer"
+                  limit:
+                    type: "integer"
+    post:
+      tags: ["Videos"]
+      summary: "Upload a video companion for an audio track"
+      operationId: "uploadTrackVideo"
+      description: "Uploads a video and attaches it to the existing owned audio track identified by track_id. It does not create a standalone video or audio track."
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: "object"
+              required: ["track_id", "video", "rights_confirmed"]
+              properties:
+                track_id:
+                  type: "integer"
+                  description: "ID of an existing audio track in your library."
+                video:
+                  type: "string"
+                  format: "binary"
+                  description: "Video file (MP4, M4V, MOV, MKV, WebM, AVI, WMV, FLV, TS, MPEG, MPG, 4MV, or M4P; max 900 MB)."
+                rights_confirmed:
+                  type: "boolean"
+                  description: "Must be true to confirm you have the right to store the video."
+                thumbnail:
+                  type: "string"
+                  format: "binary"
+                  description: "Optional 16:9 JPEG, PNG, or WebP thumbnail (max 10 MB)."
+                thumbnail_time_seconds:
+                  type: "number"
+                  minimum: 0
+                  maximum: 3600
+                  default: 1
+                  description: "Scene time used for Bunny's generated thumbnail when no thumbnail file is provided."
+      responses:
+        "201":
+          description: "Video uploaded and attached to its parent audio track"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  success:
+                    type: "boolean"
+                  message:
+                    type: "string"
+                  track_id:
+                    type: "integer"
+                  video_guid:
+                    type: "string"
+                    format: "uuid"
+                  attached_to_track:
+                    type: "boolean"
+                  status:
+                    $ref: "#/components/schemas/VideoStatus"
+        "400":
+          description: "Missing parent track, rights confirmation, or invalid upload fields"
+        "404":
+          description: "Parent audio track not found in your library"
+        "409":
+          description: "The audio track already has a video attached or processing"
+        "413":
+          description: "Video exceeds the upload size or storage quota"
+        "415":
+          description: "Unsupported video format"
+        "502":
+          description: "Bunny Stream could not accept the upload"
+        "503":
+          description: "Video service is temporarily unavailable"
+
+  /v1/videos/{trackId}:
+    parameters:
+      - name: "trackId"
+        in: "path"
+        required: true
+        description: "ID of the parent audio track."
+        schema:
+          type: "integer"
+          minimum: 1
+    get:
+      tags: ["Videos"]
+      summary: "Get an attached video and its processing status"
+      operationId: "getTrackVideo"
+      parameters:
+        - name: "refresh"
+          in: "query"
+          schema:
+            type: "boolean"
+            default: false
+          description: "Refresh encoding status from Bunny Stream before returning."
+      responses:
+        "200":
+          description: "Attached video details"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  success:
+                    type: "boolean"
+                  video:
+                    $ref: "#/components/schemas/Video"
+        "404":
+          description: "No attached video found for this audio track"
+    delete:
+      tags: ["Videos"]
+      summary: "Detach and delete the attached video"
+      operationId: "deleteTrackVideo"
+      description: "Deletes the companion video from Bunny Stream and clears its metadata while leaving the parent audio track and its normal playback unchanged."
+      responses:
+        "200":
+          description: "Video detached; parent audio track remains"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  success:
+                    type: "boolean"
+                  track_id:
+                    type: "integer"
+                  video_detached:
+                    type: "boolean"
+        "404":
+          description: "No attached video found for this audio track"
+        "502":
+          description: "Bunny Stream could not delete the video"
+        "503":
+          description: "Video service is temporarily unavailable"
+
+  /v1/videos/{trackId}/stream:
+    get:
+      tags: ["Videos"]
+      summary: "Get a signed video player URL"
+      operationId: "getTrackVideoStream"
+      parameters:
+        - name: "trackId"
+          in: "path"
+          required: true
+          description: "ID of the parent audio track."
+          schema:
+            type: "integer"
+            minimum: 1
+      responses:
+        "200":
+          description: "Short-lived signed player URL"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  success:
+                    type: "boolean"
+                  stream:
+                    $ref: "#/components/schemas/VideoStream"
+        "404":
+          description: "No attached video found for this audio track"
+        "409":
+          description: "Video is still processing"
+        "503":
+          description: "Video playback is temporarily unavailable"
 
   # ── Lyrics ──────────────────────────────────────────────────────────────────
   /v1/lyrics:
